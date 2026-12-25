@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plateforme de jeux</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #f4f5f7; color: #1c1e21; margin: 0; }
+  main { max-width: 680px; margin: 0 auto; padding: 1rem; }
+  .card { background: #fff; border-radius: 12px; padding: 1rem; margin-bottom: 1rem; box-shadow: 0 1px 3px #0002; }
+  input, select, button { font-size: 1rem; padding: .6rem .8rem; margin: .2rem; border-radius: 8px; border: 1px solid #bbb; }
+  button { background: #2563eb; color: #fff; border: 0; cursor: pointer; }
+  button.secondary { background: #555; }
+  pre { background: #111; color: #7cfc9a; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 1.05rem; }
+  .err { color: #c00; min-height: 1.2em; }
+  ol { padding-left: 1.2rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Plateforme de jeux</h1>
+
+<div id="lobby">
+  <div class="card">
+    <h3>Créer une partie</h3>
+    <input id="name" placeholder="Ton nom" maxlength="20">
+    <select id="game">
+      <option value="morpion">Morpion</option>
+      <option value="puissance4">Puissance 4</option>
+      <option value="dice">Course aux dés</option>
+      <option value="uno">UNO</option>
+      <option value="pfc">Pierre-Feuille-Ciseaux</option>
+      <option value="devine">Devine le nombre</option>
+      <option value="nim">Nim</option>
+      <option value="pendu">Pendu</option>
+      <option value="memory">Memory</option>
+      <option value="cochon">Cochon</option>
+    </select>
+    <button onclick="createRoom()">Créer</button>
+    <h3>Rejoindre avec un code</h3>
+    <input id="code" placeholder="Code (ex : AB12)" maxlength="4">
+    <button onclick="joinRoom()">Rejoindre</button>
+    <p id="lobbyErr" class="err"></p>
+  </div>
+  <div class="card">
+    <h3>Classement (victoires)</h3>
+    <ol id="top"></ol>
+  </div>
+</div>
+
+<div id="play" class="card" hidden>
+  <h2 id="title"></h2>
+  <p id="players"></p>
+  <p id="status"></p>
+  <button id="startBtn" onclick="startGame()" hidden>Démarrer la partie</button>
+  <pre id="board"></pre>
+  <div id="controls"></div>
+  <div id="manual" hidden>
+    <input id="move" placeholder="Ton coup">
+    <button onclick="sendMove()">Jouer</button>
+  </div>
+  <p id="help"></p>
+  <p id="err" class="err"></p>
+  <button id="leaveBtn" class="secondary" onclick="leave()" hidden>Retour à l'accueil</button>
+  <h4>Événements</h4>
+  <pre id="log"></pre>
+</div>
+</main>
+
+<script>
+let token = null, code = null, timer = null, lastSig = '';
+const $ = id => document.getElementById(id);
+
+async function api(path, params = {}) {
+  const r = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(params)
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Erreur');
+  return j;
+}
+
+function save() { try { sessionStorage.setItem('seat', JSON.stringify({ token, code })); } catch (e) {} }
+function load() { try { return JSON.parse(sessionStorage.getItem('seat')); } catch (e) { return null; } }
+function leave() { try { sessionStorage.removeItem('seat'); } catch (e) {} location.reload(); }
+
+function start(j) {
+  token = j.token; code = j.code; save();
+  $('lobby').hidden = true;
+  $('play').hidden = false;
+  refresh();
+  timer = setInterval(refresh, 1000);
+}
+
+async function createRoom() {
+  try { start(await api('/api/create', { game: $('game').value, name: $('name').value })); }
+  catch (e) { $('lobbyErr').textContent = e.message; }
+}
+
+async function joinRoom() {
+  try { start(await api('/api/join', { code: $('code').value, name: $('name').value })); }
+  catch (e) { $('lobbyErr').textContent = e.message; }
+}
+
+async function startGame() {
+  try { await api('/api/start', { code, token }); refresh(); }
+  catch (e) { $('err').textContent = e.message; }
+}
+
+async function sendMove(move) {
+  if (move === undefined) move = $('move').value;
+  try {
+    await api('/api/move', { code, token, move });
+    $('move').value = '';
+    $('err').textContent = '';
+    refresh();
+  } catch (e) { $('err').textContent = e.message; }
+}
+
+function buildControls(s, myTurn) {
+  const box = $('controls');
+  box.replaceChildren();
+  if (!myTurn) return;
+  const add = (label, move) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => sendMove(move);
+    box.append(b);
+  };
+  switch (s.key) {
+    case 'morpion':
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) add(r + ',' + c, r + ',' + c);
+      break;
+    case 'puissance4':
+      for (let c = 1; c <= 7; c++) add('Col ' + c, String(c));
+      break;
+    case 'dice': add('Lancer le dé', ''); break;
+    case 'pfc': add('Pierre', 'pierre'); add('Feuille', 'feuille'); add('Ciseaux', 'ciseaux'); break;
+    case 'nim': add('Prendre 1', '1'); add('Prendre 2', '2'); add('Prendre 3', '3'); break;
+    case 'pendu': for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') add(ch, ch); break;
+    case 'cochon': add('Lancer', 'roll'); add('Garder', 'hold'); break;
+    default: break;   // uno, devine, memory : champ texte
+  }
+}
+
+async function refresh() {
+  let s;
+  try { s = await api('/api/state', { code, token }); }
+  catch (e) {
+    if (/introuvable|invalide/i.test(e.message)) {
+      clearInterval(timer);
+      $('err').textContent = 'Session expirée (salle supprimée ou serveur redémarré).';
+      $('leaveBtn').hidden = false;
+    } else { $('err').textContent = e.message; }
+    return;
+  }
+  // textContent (jamais innerHTML) : empêche l'injection de HTML via un pseudo
+  $('title').textContent = s.game + ' - salle ' + s.code;
+  $('players').textContent = 'Joueurs : ' + s.players.join(', ');
+  $('board').textContent = s.board;
+  $('help').textContent = 'Format du coup : ' + s.help;
+  $('log').textContent = s.log.join('\n');
+
+  const myTurn = s.status === 'playing' && s.current === s.me;
+  $('startBtn').hidden = !(s.status === 'waiting' && s.host === s.me
+                           && s.players.length >= s.min && s.max > s.min);
+  $('manual').hidden = !(myTurn && ['uno', 'devine', 'memory'].includes(s.key));
+
+  if (s.status === 'waiting') {
+    $('status').textContent = s.players.length + '/' + s.max + " joueurs. Code à partager : " + s.code
+      + (s.max > s.min && s.host === s.me ? ' (tu peux démarrer dès ' + s.min + ' joueurs)' : '');
+  } else if (s.status === 'playing') {
+    $('status').textContent = myTurn ? "C'est ton tour !" : 'Tour de ' + s.current;
+  } else {
+    $('status').textContent = s.winner ? 'Gagnant : ' + s.winner : 'Partie terminée : match nul / perdu';
+    clearInterval(timer);
+    $('leaveBtn').hidden = false;
+  }
+
+  const sig = s.key + s.status + s.current + s.board;
+  if (sig !== lastSig) { lastSig = sig; buildControls(s, myTurn); }
+}
+
+async function loadTop() {
+  try {
+    const list = await api('/api/leaderboard');
+    const ol = $('top');
+    ol.replaceChildren();
+    if (list.length === 0) { ol.textContent = 'Aucune partie terminée pour le moment.'; return; }
+    list.forEach(e => {
+      const li = document.createElement('li');
+      li.textContent = e.name + ' : ' + e.wins + ' victoire(s)';
+      ol.append(li);
+    });
+  } catch (e) { /* le classement est facultatif */ }
+}
+
+$('move').addEventListener('keydown', e => { if (e.key === 'Enter') sendMove(); });
+const seat = load();
+if (seat) start(seat); else loadTop();
+</script>
+</body>
+</html>
