@@ -1,0 +1,6 @@
+out/
+bin/
+.vscode/
+data/
+*.jar
+!lib/h2.jar
